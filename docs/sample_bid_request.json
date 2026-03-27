@@ -1,0 +1,67 @@
+{
+  "id": "7g3v41t3-test-request-001",
+  "imp": [
+    {
+      "id": "1",
+      "banner": {
+        "w": 300,
+        "h": 250,
+        "format": [
+          {"w": 300, "h": 250},
+          {"w": 320, "h": 50}
+        ],
+        "pos": 1
+      },
+      "bidfloor": 0.5,
+      "bidfloorcur": "USD",
+      "secure": 1
+    }
+  ],
+  "site": {
+    "id": "pub-001",
+    "name": "Example News Site",
+    "domain": "example.com",
+    "page": "https://example.com/news/sports",
+    "cat": ["IAB17", "IAB17-18"],
+    "publisher": {
+      "id": "pub-001",
+      "name": "Example Media"
+    }
+  },
+  "device": {
+    "ua": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15",
+    "ip": "203.0.113.42",
+    "geo": {
+      "lat": 39.9042,
+      "lon": 116.4074,
+      "country": "CHN",
+      "region": "CN-BJ",
+      "city": "Beijing",
+      "type": 2
+    },
+    "devicetype": 2,
+    "make": "Apple",
+    "model": "iPhone 15",
+    "os": "iOS",
+    "osv": "17.0",
+    "connectiontype": 4,
+    "ifa": "f4a41a6e-demo-idfa-0001-000000000001"
+  },
+  "user": {
+    "id": "user-demo-001",
+    "data": [
+      {
+        "id": "dmp",
+        "name": "adx-dmp",
+        "segment": [
+          {"id": "sports"},
+          {"id": "age:25-34"},
+          {"id": "income:medium"}
+        ]
+      }
+    ]
+  },
+  "at": 2,
+  "tmax": 80,
+  "cur": ["USD"]
+}

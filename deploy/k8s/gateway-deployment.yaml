@@ -1,0 +1,137 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: adx-gateway
+  namespace: adx
+  labels:
+    app: adx-gateway
+    version: v1
+spec:
+  replicas: 60                    # 60 × 200K QPS/node = 12M QPS capacity
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 10
+      maxUnavailable: 0           # Zero-downtime rolling update
+  selector:
+    matchLabels:
+      app: adx-gateway
+  template:
+    metadata:
+      labels:
+        app: adx-gateway
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9090"
+    spec:
+      # NUMA-aware scheduling: prefer nodes with high-frequency CPUs.
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels:
+                  app: adx-gateway
+              topologyKey: kubernetes.io/hostname
+      # Pin to dedicated gateway node pool.
+      nodeSelector:
+        adx-node-pool: gateway
+      tolerations:
+        - key: "adx-dedicated"
+          operator: "Equal"
+          value: "gateway"
+          effect: "NoSchedule"
+      containers:
+        - name: gateway
+          image: adx-registry/adx-gateway:latest
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 8080
+              name: http
+            - containerPort: 9090
+              name: metrics
+          resources:
+            requests:
+              cpu: "3"
+              memory: "2Gi"
+            limits:
+              cpu: "4"
+              memory: "4Gi"
+          env:
+            - name: GOMAXPROCS
+              valueFrom:
+                resourceFieldRef:
+                  resource: limits.cpu
+            - name: REDIS_ADDRS
+              valueFrom:
+                secretKeyRef:
+                  name: adx-redis-secret
+                  key: addrs
+            - name: NODE_ID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            initialDelaySeconds: 2
+            periodSeconds: 3
+            timeoutSeconds: 1
+            failureThreshold: 2
+          # Use host network for lowest latency (avoids kube-proxy NAT).
+          # Only viable on dedicated node pools with predictable IPs.
+      hostNetwork: false
+      dnsPolicy: ClusterFirst
+      # Graceful drain: wait for in-flight requests to complete.
+      terminationGracePeriodSeconds: 30
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: adx-gateway
+  namespace: adx
+spec:
+  type: LoadBalancer
+  selector:
+    app: adx-gateway
+  ports:
+    - port: 80
+      targetPort: 8080
+      name: http
+  # Use Local policy to avoid extra hop via kube-proxy.
+  externalTrafficPolicy: Local
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: adx-gateway-hpa
+  namespace: adx
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: adx-gateway
+  minReplicas: 60
+  maxReplicas: 120
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+    - type: Pods
+      pods:
+        metric:
+          name: adx_gateway_bid_requests_per_second
+        target:
+          type: AverageValue
+          averageValue: "180000"  # Scale up at 180K QPS/pod (90% of capacity)

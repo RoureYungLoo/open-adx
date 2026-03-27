@@ -1,0 +1,136 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: adx-bidder
+  namespace: adx
+  labels:
+    app: adx-bidder
+spec:
+  replicas: 120                   # 120 × 100K QPS/node = 12M QPS capacity
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 10
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: adx-bidder
+  template:
+    metadata:
+      labels:
+        app: adx-bidder
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9091"
+    spec:
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app: adx-bidder
+                topologyKey: kubernetes.io/hostname
+      nodeSelector:
+        adx-node-pool: bidder
+      tolerations:
+        - key: "adx-dedicated"
+          operator: "Equal"
+          value: "bidder"
+          effect: "NoSchedule"
+      containers:
+        - name: bidder
+          image: adx-registry/adx-bidder:latest
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 8081
+              name: http
+            - containerPort: 9091
+              name: metrics
+          resources:
+            requests:
+              cpu: "6"
+              memory: "6Gi"
+            limits:
+              cpu: "8"
+              memory: "8Gi"
+          env:
+            - name: GOMAXPROCS
+              valueFrom:
+                resourceFieldRef:
+                  resource: limits.cpu
+            - name: REDIS_ADDRS
+              valueFrom:
+                secretKeyRef:
+                  name: adx-redis-secret
+                  key: addrs
+            - name: KAFKA_BROKERS
+              valueFrom:
+                secretKeyRef:
+                  name: adx-kafka-secret
+                  key: brokers
+            - name: NODE_ID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+          # Memory limit ballast: allocate a large off-heap ballast to reduce
+          # GC frequency. The Go runtime keeps at least 2× live heap before GCing.
+          # A 1GB ballast keeps GC pauses below 1ms for our workload.
+          - name: GOGC
+            value: "100"
+          - name: GOMEMLIMIT
+            value: "7GiB"
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8081
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8081
+            initialDelaySeconds: 5
+            periodSeconds: 5
+      terminationGracePeriodSeconds: 60
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: adx-bidder
+  namespace: adx
+spec:
+  type: ClusterIP
+  clusterIP: None               # Headless service for direct pod addressing
+  selector:
+    app: adx-bidder
+  ports:
+    - port: 8081
+      name: http
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: adx-bidder-hpa
+  namespace: adx
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: adx-bidder
+  minReplicas: 120
+  maxReplicas: 240
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 65
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: 75

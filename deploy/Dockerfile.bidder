@@ -1,0 +1,20 @@
+FROM golang:1.22-alpine AS builder
+
+ENV CGO_ENABLED=0 GOOS=linux GOARCH=amd64
+
+WORKDIR /build
+COPY go.mod go.sum ./
+RUN go mod download
+
+COPY . .
+RUN go build -ldflags="-s -w" -o /bidder ./cmd/bidder
+
+FROM gcr.io/distroless/static-debian12 AS runtime
+
+USER nonroot:nonroot
+
+COPY --from=builder /bidder /bidder
+
+EXPOSE 8081 9091
+
+ENTRYPOINT ["/bidder"]
